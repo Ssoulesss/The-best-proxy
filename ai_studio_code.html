@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="lunaar">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DuckProxy</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Ambient Background -->
+  <canvas id="particlesCanvas" aria-hidden="true"></canvas>
+  <div id="blob1" class="bg-blob blob-1" aria-hidden="true"></div>
+  <div id="blob2" class="bg-blob blob-2" aria-hidden="true"></div>
+
+  <!-- Floating Top Navigation -->
+  <header class="navbar">
+    <div class="nav-brand">
+      <div class="logo-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      </div>
+      <span class="brand-title">DuckProxy</span>
+    </div>
+
+    <nav class="nav-menu">
+      <button class="nav-item active" data-view="home" type="button">Home</button>
+      <button class="nav-item" data-view="apps" type="button">Apps</button>
+      <button class="nav-item" data-view="browser" type="button">Browser</button>
+      <button class="nav-item" id="openSettingsBtn" type="button">Settings</button>
+    </nav>
+  </header>
+
+  <!-- HOME VIEW -->
+  <main id="homeView" class="page-view">
+    <div class="hero-container">
+      <h1 class="welcome-title">Welcome To DuckProxy</h1>
+      <button id="splashText" class="splash-text" type="button" title="Click for another tagline">
+        DuckDuckGo Lite &bull; No AI &bull; No Pop-Up Ads
+      </button>
+
+      <form id="homeSearchForm" class="search-pill">
+        <svg class="search-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <input
+          id="homeSearchInput"
+          type="text"
+          placeholder="Search with DuckDuckGo or enter a URL..."
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="submit" class="accent-btn">Search</button>
+      </form>
+
+      <div id="proxyPill" class="proxy-pill">Checking proxy status...</div>
+
+      <!-- Fallback bar shown if no server.js backend is running -->
+      <div id="fallbackBanner" class="fallback-banner hidden">
+        <span id="fallbackText"></span>
+        <div class="fallback-btns">
+          <a id="fallbackLink" href="#" target="_blank" rel="noopener noreferrer" class="accent-btn">Open in New Tab</a>
+          <button id="dismissFallbackBtn" type="button" class="subtle-btn">Dismiss</button>
+        </div>
+      </div>
+
+      <!-- Editable Shortcut Cards -->
+      <div id="shortcutsGrid" class="shortcuts-grid"></div>
+    </div>
+  </main>
+
+  <!-- APPS VIEW -->
+  <section id="appsView" class="page-view hidden">
+    <div class="apps-container">
+      <div class="apps-header">
+        <h2>Apps &amp; Bookmarks</h2>
+        <input id="appsFilterInput" class="apps-filter" type="text" placeholder="Filter apps..." autocomplete="off" />
+      </div>
+      <div id="appsGrid" class="apps-grid"></div>
+    </div>
+  </section>
+
+  <!-- BROWSER VIEW -->
+  <section id="browserView" class="browser-view hidden">
+    <div class="browser-toolbar">
+      <div class="toolbar-group">
+        <button id="backBtn" class="tool-btn" type="button" title="Back" disabled>&larr;</button>
+        <button id="forwardBtn" class="tool-btn" type="button" title="Forward" disabled>&rarr;</button>
+        <button id="reloadBtn" class="tool-btn" type="button" title="Reload">&#x21bb;</button>
+      </div>
+
+      <form id="addressForm" class="toolbar-address">
+        <input
+          id="addressInput"
+          type="text"
+          placeholder="Search DuckDuckGo or enter URL..."
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="submit" class="accent-btn">Go</button>
+      </form>
+
+      <button id="openTabBtn" class="subtle-btn" type="button">New Tab</button>
+    </div>
+
+    <iframe
+      id="browserFrame"
+      class="browser-frame"
+      sandbox="allow-forms allow-scripts allow-same-origin allow-popups"
+      referrerpolicy="no-referrer"
+      title="Web Viewport"
+    ></iframe>
+  </section>
+
+  <!-- Footer -->
+  <footer class="footer-bar">
+    <span>DuckProxy Browser &bull; Powered by DuckDuckGo Lite</span>
+    <span class="version-tag">No Ads &bull; No AI</span>
+  </footer>
+
+  <!-- Fixed Panic Button -->
+  <button id="panicBtn" class="panic-btn" type="button" title="Quickly exit to safe page">Panic</button>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="settingsHeading">Settings</h2>
+        <button id="closeSettingsBtn" class="tool-btn" type="button">&times;</button>
+      </div>
+
+      <div class="field">
+        <label for="proxyInput">Proxy Server Prefix</label>
+        <p class="hint">Auto-detected when running <code>node server.js</code>, or paste your hosted server URL ending in <code>/proxy?url=</code>.</p>
+        <div class="row">
+          <input id="proxyInput" type="text" placeholder="http://localhost:8080/proxy?url=" />
+          <button id="saveProxyBtn" class="accent-btn" type="button">Save</button>
+          <button id="clearProxyBtn" class="subtle-btn" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="field">
+          <label for="themeSelect">Theme</label>
+          <select id="themeSelect">
+            <option value="lunaar">Lunaar Purple</option>
+            <option value="crimson">Crimson Dark</option>
+            <option value="ocean">Ocean Blue</option>
+            <option value="duck">DuckDuckGo Orange</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="cloakSelect">Tab Cloak</label>
+          <select id="cloakSelect">
+            <option value="none">Default (DuckProxy)</option>
+            <option value="classroom">Google Classroom</option>
+            <option value="drive">Google Drive</option>
+            <option value="canvas">Dashboard - Canvas</option>
+            <option value="wikipedia">Wikipedia</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="panicUrlInput">Panic Button Redirect URL</label>
+        <div class="row">
+          <input id="panicUrlInput" type="text" placeholder="https://classroom.google.com" />
+          <button id="savePanicBtn" class="subtle-btn" type="button">Set</button>
+        </div>
+      </div>
+
+      <div class="checks">
+        <label><input id="toggleBlobs" type="checkbox" checked /> Glowing Background Blobs</label>
+        <label><input id="toggleParticles" type="checkbox" checked /> Floating Star Particles</label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Shortcut Modal -->
+  <div id="shortcutModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutModalTitle">
+    <div class="modal-box modal-sm">
+      <div class="modal-head">
+        <h2 id="shortcutModalTitle">Add Shortcut</h2>
+        <button id="closeShortcutBtn" class="tool-btn" type="button">&times;</button>
+      </div>
+      <form id="shortcutForm" class="shortcut-form">
+        <div class="field">
+          <label for="shortcutNameInput">Name</label>
+          <input id="shortcutNameInput" type="text" placeholder="e.g. Wikipedia" required />
+        </div>
+        <div class="field">
+          <label for="shortcutUrlInput">URL</label>
+          <input id="shortcutUrlInput" type="text" placeholder="https://en.m.wikipedia.org" required />
+        </div>
+        <div class="row-end">
+          <button id="cancelShortcutBtn" class="subtle-btn" type="button">Cancel</button>
+          <button type="submit" class="accent-btn">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
