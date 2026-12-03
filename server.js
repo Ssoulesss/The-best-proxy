@@ -1,10 +1,15 @@
 const http = require("node:http");
+const https = require("node:https");
+const net = require("node:net");
 const dns = require("node:dns");
+const zlib = require("node:zlib");
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Fixes "fetch failed" caused by IPv6 routing issues on cloud hosts like Render
 dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamily === "function") {
+  net.setDefaultAutoSelectFamily(false);
+}
 
 const PORT = process.env.PORT || 8080;
 
@@ -81,6 +86,93 @@ function readBody(req) {
   });
 }
 
+function decompressBuffer(buf, encoding) {
+  const enc = (encoding || "").toLowerCase();
+  try {
+    if (enc.includes("gzip")) return zlib.gunzipSync(buf);
+    if (enc.includes("deflate")) return zlib.inflateSync(buf);
+    if (enc.includes("br")) return zlib.brotliDecompressSync(buf);
+  } catch {
+    return buf;
+  }
+  return buf;
+}
+
+function fetchNative(targetUrl, method, headers, body, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return reject(new Error("Invalid protocol"));
+    }
+    if (isPrivateHost(parsed.hostname)) {
+      return reject(new Error("Access to private/local hosts is blocked"));
+    }
+
+    const mod = parsed.protocol === "https:" ? https : http;
+    const reqHeaders = {
+      ...headers,
+      host: parsed.host,
+      referer: `${parsed.origin}/`,
+    };
+    if (method === "POST") {
+      reqHeaders.origin = parsed.origin;
+      if (body) reqHeaders["content-length"] = body.length;
+    }
+
+    const upstreamReq = mod.request(
+      parsed,
+      {
+        method,
+        headers: reqHeaders,
+        family: 4,
+        timeout: 15000,
+      },
+      (upstreamRes) => {
+        const status = upstreamRes.statusCode || 500;
+        const location = upstreamRes.headers.location;
+
+        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
+          upstreamRes.resume();
+          try {
+            const nextUrl = new URL(location, parsed.href).href;
+            const nextMethod = status === 307 || status === 308 ? method : "GET";
+            const nextBody = nextMethod === "POST" ? body : null;
+            return fetchNative(nextUrl, nextMethod, headers, nextBody, redirectsLeft - 1)
+              .then(resolve)
+              .catch(reject);
+          } catch (err) {
+            return reject(err);
+          }
+        }
+
+        const chunks = [];
+        upstreamRes.on("data", (chunk) => chunks.push(chunk));
+        upstreamRes.on("end", () => {
+          const rawBuffer = Buffer.concat(chunks);
+          const buffer = decompressBuffer(rawBuffer, upstreamRes.headers["content-encoding"]);
+          resolve({
+            status,
+            headers: upstreamRes.headers,
+            finalUrl: parsed.href,
+            buffer,
+          });
+        });
+        upstreamRes.on("error", reject);
+      }
+    );
+
+    upstreamReq.on("timeout", () => {
+      upstreamReq.destroy(new Error(`Connection timed out after 15s (${parsed.hostname})`));
+    });
+    upstreamReq.on("error", reject);
+
+    if (method === "POST" && body && body.length > 0) {
+      upstreamReq.write(body);
+    }
+    upstreamReq.end();
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
@@ -141,59 +233,55 @@ const server = http.createServer(async (req, res) => {
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "accept-language": "en-US,en;q=0.9",
-        referer: `${parsedTarget.origin}/`,
+        "accept-encoding": "gzip, deflate",
       };
-
-      if (req.method === "POST") {
-        headers["origin"] = parsedTarget.origin;
-        if (req.headers["content-type"]) {
-          headers["content-type"] = req.headers["content-type"];
-        }
+      if (req.method === "POST" && req.headers["content-type"]) {
+        headers["content-type"] = req.headers["content-type"];
       }
 
-      const upstream = await fetch(parsedTarget.href, {
-        method: req.method,
-        headers,
-        body: body && body.length > 0 ? body : undefined,
-        redirect: "follow",
-        signal: AbortSignal.timeout(15000),
-      });
+      let upstream;
+      try {
+        upstream = await fetchNative(parsedTarget.href, req.method, headers, body);
+      } catch (firstErr) {
+        // Fallback from lite.duckduckgo.com to html.duckduckgo.com if lite times out
+        if (parsedTarget.hostname === "lite.duckduckgo.com") {
+          const fallbackUrl = new URL("https://html.duckduckgo.com/html/");
+          fallbackUrl.search = parsedTarget.search;
+          upstream = await fetchNative(fallbackUrl.href, req.method, headers, body);
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (upstream.status === 202) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         return res.end(`
           <body style="font-family:sans-serif;padding:24px;background:#151324;color:#f5f4fa;">
             <h2>DuckDuckGo Rate-Limit / Bot Check (HTTP 202)</h2>
-            <p>DuckDuckGo temporarily flagged this proxy request.</p>
-            <p>Wait a few seconds and click Reload, or enter a direct website URL in the address bar.</p>
+            <p>DuckDuckGo temporarily blocked this cloud server IP.</p>
+            <p>Try entering a direct website URL (like <code>https://en.m.wikipedia.org</code>) in the address bar.</p>
           </body>
         `);
       }
 
-      const contentType = upstream.headers.get("content-type") || "application/octet-stream";
-      const finalUrl = upstream.url || parsedTarget.href;
+      const contentType = upstream.headers["content-type"] || "application/octet-stream";
 
       if (contentType.includes("text/html")) {
-        const html = await upstream.text();
-        const rewritten = rewriteHtml(html, finalUrl);
+        const html = upstream.buffer.toString("utf8");
+        const rewritten = rewriteHtml(html, upstream.finalUrl);
         res.writeHead(upstream.status, { "Content-Type": contentType });
         res.end(rewritten);
       } else {
-        const buffer = Buffer.from(await upstream.arrayBuffer());
         res.writeHead(upstream.status, { "Content-Type": contentType });
-        res.end(buffer);
+        res.end(upstream.buffer);
       }
     } catch (err) {
-      const causeMsg = err.cause
-        ? `${err.cause.code || ""} ${err.cause.message || err.cause}`.trim()
-        : "";
       res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" });
       res.end(`
         <body style="font-family:sans-serif;padding:24px;background:#151324;color:#f5f4fa;">
           <h2>Proxy fetch failed</h2>
           <p><strong>Target:</strong> ${escapeHtml(parsedTarget.href)}</p>
-          <p><strong>Error:</strong> ${escapeHtml(err.message)}</p>
-          ${causeMsg ? `<p><strong>Details:</strong> ${escapeHtml(causeMsg)}</p>` : ""}
+          <p><strong>Details:</strong> ${escapeHtml(err.message)}</p>
         </body>
       `);
     }
