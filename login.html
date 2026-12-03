@@ -1,0 +1,123 @@
+
+<!DOCTYPE html>
+<html lang="en" data-theme="lunaar">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DuckProxy Login</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body {
+      justify-content: center;
+      align-items: center;
+    }
+
+    .login-card {
+      position: relative;
+      z-index: 5;
+      width: min(420px, calc(100% - 32px));
+      padding: 32px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      backdrop-filter: blur(20px);
+      box-shadow: 0 20px 60px #0008;
+      text-align: center;
+    }
+
+    .login-card h1 {
+      margin-bottom: 8px;
+      font-size: 30px;
+    }
+
+    .login-card p {
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    .login-card input {
+      display: block;
+      width: 100%;
+      padding: 13px;
+      margin-bottom: 12px;
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .login-card button {
+      width: 100%;
+      padding: 12px;
+    }
+
+    #error {
+      color: #f87171;
+      margin-top: 14px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="particlesCanvas"></canvas>
+  <div class="bg-blob blob-1"></div>
+  <div class="bg-blob blob-2"></div>
+
+  <main class="login-card">
+    <div class="logo-badge" style="margin: auto auto 18px">
+      D
+    </div>
+
+    <h1>DuckProxy</h1>
+    <p>Welcome back. Please sign in.</p>
+
+    <form id="loginForm">
+      <input
+        id="password"
+        type="password"
+        placeholder="Password"
+        required
+      >
+
+      <input
+        id="developerCode"
+        type="password"
+        placeholder="Developer code (optional)"
+      >
+
+      <button class="accent-btn" type="submit">
+        Sign In
+      </button>
+    </form>
+
+    <div id="error" role="alert"></div>
+  </main>
+
+  <script>
+    document.getElementById("loginForm")
+      .addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const response = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            password: document.getElementById("password").value,
+            developerCode:
+              document.getElementById("developerCode").value
+          })
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          document.getElementById("error").textContent =
+            result.error || "Login failed";
+          return;
+        }
+
+        window.location.href = result.redirect;
+      });
+  </script>
+</body>
+</html>
