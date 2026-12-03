@@ -1,0 +1,92 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DuckProxy Developer Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body { overflow-y: auto; }
+    .dashboard {
+      position: relative;
+      z-index: 5;
+      width: min(1000px, 94%);
+      margin: 40px auto;
+    }
+    .admin-card {
+      padding: 22px;
+      margin: 16px 0;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      backdrop-filter: blur(16px);
+    }
+    .admin-card h2 { margin-bottom: 14px; }
+    #events { overflow-wrap: anywhere; }
+    .event {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-blob blob-1"></div>
+  <div class="bg-blob blob-2"></div>
+
+  <main class="dashboard">
+    <h1>Developer Dashboard</h1>
+    <p style="color:var(--muted)">DuckProxy administration</p>
+
+    <section class="admin-card">
+      <h2>Login statistics</h2>
+      <h1 id="total">Loading...</h1>
+      <p style="color:var(--muted)">Total successful logins</p>
+    </section>
+
+    <section class="admin-card">
+      <h2>Recent login activity</h2>
+      <div id="events">Loading...</div>
+    </section>
+
+    <button id="logout" class="accent-btn">Log Out</button>
+  </main>
+
+  <script>
+    async function loadDashboard() {
+      const response = await fetch("/api/admin/stats");
+
+      if (response.status === 401 || response.status === 403) {
+        location.href = "/login";
+        return;
+      }
+
+      const data = await response.json();
+
+      document.getElementById("total").textContent =
+        data.totalLogins;
+
+      const container = document.getElementById("events");
+      container.replaceChildren();
+
+      data.recent.forEach(item => {
+        const div = document.createElement("div");
+        div.className = "event";
+        div.textContent =
+          item.role + " — " +
+          new Date(item.timestamp).toLocaleString();
+        container.appendChild(div);
+      });
+    }
+
+    document.getElementById("logout").onclick = async () => {
+      await fetch("/api/logout", { method: "POST" });
+      location.href = "/login";
+    };
+
+    loadDashboard();
+  </script>
+</body>
+</html>
