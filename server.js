@@ -1,6 +1,10 @@
 const http = require("node:http");
+const dns = require("node:dns");
 const fs = require("node:fs");
 const path = require("node:path");
+
+// Fixes "fetch failed" caused by IPv6 routing issues on cloud hosts like Render
+dns.setDefaultResultOrder("ipv4first");
 
 const PORT = process.env.PORT || 8080;
 
@@ -13,15 +17,9 @@ const STATIC_FILES = {
 
 function isPrivateHost(hostname) {
   const h = hostname.toLowerCase();
-  if (
-    h === "localhost" ||
-    h === "::1" ||
-    h === "0.0.0.0" ||
-    h.endsWith(".local")
-  ) {
+  if (h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".local")) {
     return true;
   }
-  // Block common private IPv4 ranges
   if (
     /^127\./.test(h) ||
     /^10\./.test(h) ||
@@ -34,8 +32,11 @@ function isPrivateHost(hostname) {
   return false;
 }
 
+function escapeHtml(str) {
+  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 function rewriteHtml(html, baseUrl) {
-  // Preserve target URL for GET forms (since browsers drop query strings from form actions)
   let out = html.replace(/<form\b([^>]*)>/gi, (full, attrs) => {
     if (/method\s*=\s*["']?post/i.test(attrs)) return full;
     const actionMatch = attrs.match(/action\s*=\s*["']([^"']+)["']/i);
@@ -49,7 +50,6 @@ function rewriteHtml(html, baseUrl) {
     return `${full}<input type="hidden" name="__proxy_target" value="${escaped}">`;
   });
 
-  // Strip CSP meta tags and rewrite links, assets, and form actions through /proxy
   out = out
     .replace(/<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*>/gi, "")
     .replace(/(href|src|action)=["']([^"']+)["']/gi, (match, attr, val) => {
@@ -84,7 +84,6 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-  // Serve static frontend files
   if (STATIC_FILES[reqUrl.pathname]) {
     const { file, type } = STATIC_FILES[reqUrl.pathname];
     fs.readFile(path.join(__dirname, file), (err, content) => {
@@ -98,11 +97,9 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Handle proxy requests
   if (reqUrl.pathname === "/proxy") {
     let target = reqUrl.searchParams.get("url");
 
-    // Reconstruct GET form submissions
     if (!target && reqUrl.searchParams.get("__proxy_target")) {
       try {
         const base = new URL(reqUrl.searchParams.get("__proxy_target"));
@@ -141,12 +138,9 @@ const server = http.createServer(async (req, res) => {
       const body = req.method === "POST" ? await readBody(req) : null;
       const headers = {
         "user-agent":
-          req.headers["user-agent"] ||
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        accept:
-          req.headers["accept"] ||
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "accept-language": req.headers["accept-language"] || "en-US,en;q=0.9",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "accept-language": "en-US,en;q=0.9",
         referer: `${parsedTarget.origin}/`,
       };
 
@@ -162,6 +156,7 @@ const server = http.createServer(async (req, res) => {
         headers,
         body: body && body.length > 0 ? body : undefined,
         redirect: "follow",
+        signal: AbortSignal.timeout(15000),
       });
 
       if (upstream.status === 202) {
@@ -189,8 +184,18 @@ const server = http.createServer(async (req, res) => {
         res.end(buffer);
       }
     } catch (err) {
-      res.writeHead(502, { "Content-Type": "text/plain" });
-      res.end(`Proxy fetch failed: ${err.message}`);
+      const causeMsg = err.cause
+        ? `${err.cause.code || ""} ${err.cause.message || err.cause}`.trim()
+        : "";
+      res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`
+        <body style="font-family:sans-serif;padding:24px;background:#151324;color:#f5f4fa;">
+          <h2>Proxy fetch failed</h2>
+          <p><strong>Target:</strong> ${escapeHtml(parsedTarget.href)}</p>
+          <p><strong>Error:</strong> ${escapeHtml(err.message)}</p>
+          ${causeMsg ? `<p><strong>Details:</strong> ${escapeHtml(causeMsg)}</p>` : ""}
+        </body>
+      `);
     }
     return;
   }
